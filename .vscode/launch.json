@@ -1,0 +1,32 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "debugpy",
+      "request": "launch",
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}",
+      "name": "Консоль — учебный выпуск",
+      "program": "${workspaceFolder}/main.py",
+      "args": [
+        "--demo",
+        "робототехника",
+        "космос"
+      ]
+    },
+    {
+      "type": "debugpy",
+      "request": "launch",
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}",
+      "name": "Веб-интерфейс",
+      "module": "streamlit",
+      "args": [
+        "run",
+        "app.py",
+        "--server.address",
+        "127.0.0.1"
+      ]
+    }
+  ]
+}
