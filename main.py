@@ -17,7 +17,7 @@ def profile_command(db, name, action):
         print(f"Профиль «{name}». Enter сохраняет предложенное значение.")
         topics = input(f"Темы через запятую [{', '.join(settings['keywords'])}]: ").strip()
         time = input(f"Время ЧЧ:ММ [{settings['delivery_time']}]: ").strip()
-        channel = input(f"Канал console/vk/telegram [{settings['channel']}]: ").strip().lower()
+        channel = input(f"Канал console/vk [{settings['channel']}]: ").strip().lower()
         recipient = input(f"Получатель [{settings['recipient']}], минус для очистки: ").strip()
         database.save_user(db, name, topics.split(",") if topics else settings["keywords"],
                            time or settings["delivery_time"], channel or settings["channel"],

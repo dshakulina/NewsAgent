@@ -26,7 +26,7 @@ def open_database(path: Path = DB_PATH) -> sqlite3.Connection:
                 name TEXT NOT NULL UNIQUE,
                 keywords TEXT NOT NULL DEFAULT '[]',
                 delivery_time TEXT NOT NULL DEFAULT '09:00',
-                channel TEXT NOT NULL DEFAULT 'console' CHECK(channel IN ('console','vk','telegram')),
+                channel TEXT NOT NULL DEFAULT 'console' CHECK(channel IN ('console','vk')),
                 recipient TEXT NOT NULL DEFAULT ''
             );
             CREATE TABLE IF NOT EXISTS articles (
@@ -69,6 +69,8 @@ def get_user(db, name: str) -> dict | None:
         return None
     user = dict(row)
     user["keywords"] = json.loads(user["keywords"])
+    if user["channel"] not in ("console", "vk"):
+        user["channel"] = "console"
     return user
 
 
@@ -81,8 +83,8 @@ def save_user(db, name: str, keywords: list[str], delivery_time: str = "09:00",
         raise ValueError("Укажите имя и темы, содержащие слова.")
     if not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", delivery_time):
         raise ValueError("Укажите время в формате ЧЧ:ММ от 00:00 до 23:59.")
-    if channel not in ("console", "vk", "telegram"):
-        raise ValueError("Каналы доставки: console, vk, telegram.")
+    if channel not in ("console", "vk"):
+        raise ValueError("Каналы доставки: console, vk.")
     with db:
         values = (name, json.dumps(topics, ensure_ascii=False), delivery_time, channel, recipient.strip())
         if user_id is not None:

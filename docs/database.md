@@ -8,7 +8,7 @@ SQLite хранит настройки и историю между запуск
 
 | Таблица | Поля и назначение |
 | --- | --- |
-| users | `id` — ключ профиля; `name TEXT UNIQUE` — уникальное имя с учётом регистра; `keywords TEXT` — массив строк в формате JSON, сохраняющий словосочетания; `delivery_time TEXT` — местное время в формате ЧЧ:ММ; `channel TEXT` — console, vk или telegram; `recipient TEXT` — идентификатор получателя в выбранном канале. |
+| users | `id` — ключ профиля; `name TEXT UNIQUE` — уникальное имя с учётом регистра; `keywords TEXT` — массив строк в формате JSON, сохраняющий словосочетания; `delivery_time TEXT` — местное время в формате ЧЧ:ММ; `channel TEXT` — console или vk; `recipient TEXT` — идентификатор получателя в выбранном канале. |
 | articles | `id` — ключ новости; `title TEXT` — заголовок; `description TEXT` — текст описания до суммаризации; `url TEXT` — исходная ссылка; `normalized_url TEXT UNIQUE` — ключ для поиска повторов; `source TEXT` — название источника; `published_at TEXT` — дата и время публикации в ISO 8601, UTC. |
 | digests | `id` — номер выпуска; `user_id INTEGER` — внешний ключ на users.id; `created_at TEXT` — дата и время записи в ISO 8601, UTC; `text TEXT` — полный текст выпуска со статистикой и краткими описаниями. |
 | digest_articles | `digest_id INTEGER` — внешний ключ на digests.id; `article_id INTEGER` — внешний ключ на articles.id; `position INTEGER` — место новости с единицы. Пара (digest_id, article_id) образует первичный ключ. Пара (digest_id, position) уникальна. |
