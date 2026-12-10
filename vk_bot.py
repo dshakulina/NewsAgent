@@ -15,14 +15,24 @@ from urllib.request import urlopen
 import database
 from agents import CollectionAgent, CollectionError, CoordinatorAgent
 from text_processing import queries
+from schedule import DailySchedule, DeliveryRejected, set_delivery_time
 
 
 GET = "Получить дайджест"
 EDIT = "Изменить темы"
-PROMPT = "Какие темы вам интересны? Напишите их через запятую, например: космос, робототехника."
+TIME = "Рассылка"
+OFF = "Отключить рассылку"
+HELP = "Помощь"
+TIME_PROMPT = "Введите время по Москве в формате ЧЧ:ММ, например 09:00."
+HELP_TEXT = (
+    "NewsAgent собирает дайджест по вашим темам. Выберите «Изменить темы» или "
+    "«Получить дайджест». Кнопка «Рассылка» задаёт ежедневное время по Москве. "
+    "Чтобы отказаться, напишите «Отключить рассылку». Рассылка работает, пока бот запущен."
+)
+PROMPT = "Здравствуйте! Это NewsAgent. Какие темы вам интересны? Напишите их через запятую, например: космос, робототехника."
 KEYBOARD = json.dumps({"one_time": False, "buttons": [
     [{"action": {"type": "text", "label": label}, "color": color}]
-    for label, color in [(GET, "primary"), (EDIT, "secondary")]
+    for label, color in [(GET, "primary"), (EDIT, "secondary"), (TIME, "secondary"), (HELP, "secondary")]
 ]}, ensure_ascii=False)
 
 
@@ -77,13 +87,32 @@ class Conversation:
         self.db = db
         self.coordinator = coordinator
         self.waiting = set()
+        self.waiting_time = set()
 
     def reply(self, peer, text):
         command = text.strip().casefold()
         row = self.db.execute("SELECT name FROM users WHERE channel='vk' AND recipient=? ORDER BY id LIMIT 1",
                               (str(peer),)).fetchone()
         user = database.get_user(self.db, row["name"]) if row else None
+        if not command:
+            return None
+        if command in (HELP.casefold(), "/help"):
+            return HELP_TEXT
+        if command == OFF.casefold():
+            self.waiting_time.discard(peer)
+            if user:
+                with self.db:
+                    self.db.execute("DELETE FROM vk_subscriptions WHERE user_id = ?", (user["id"],))
+            return "Автоматическая рассылка отключена."
+        if command == TIME.casefold():
+            if not user:
+                self.waiting.add(peer)
+                return PROMPT
+            self.waiting.discard(peer)
+            self.waiting_time.add(peer)
+            return TIME_PROMPT
         if command in ("начать", "start", "/start", EDIT.casefold()):
+            self.waiting_time.discard(peer)
             self.waiting.add(peer)
             return PROMPT
         if command == GET.casefold():
@@ -96,6 +125,13 @@ class Conversation:
                 return "Сейчас не удалось собрать новости. Попробуйте позже."
             database.save_digest(self.db, user["id"], result.text, [item.article for item in result.items])
             return result.text
+        if peer in self.waiting_time and user:
+            try:
+                set_delivery_time(self.db, user["id"], command)
+            except ValueError:
+                return TIME_PROMPT
+            self.waiting_time.discard(peer)
+            return f"Ежедневная рассылка включена. Время по Москве — {command}."
         if peer in self.waiting:
             topics = [word.strip() for word in text.split(",") if word.strip()]
             if not topics or len(text) > 500 or not all(queries([word]) for word in topics):
@@ -110,10 +146,10 @@ class Conversation:
                 database.save_user(self.db, name, topics, channel="vk", recipient=str(peer), create_only=True)
             self.waiting.discard(peer)
             return "Темы сохранены: " + ", ".join(topics) + ". Нажмите «Получить дайджест»."
-        return "Напишите «Начать» или выберите команду на клавиатуре."
+        return "Напишите «Начать» или «Помощь», либо выберите команду на клавиатуре."
 
 
-def listen(group, token, conversation):
+def listen(group, token, conversation, schedule=None):
     server = None
     recent = deque(maxlen=512)
     while True:
@@ -129,18 +165,23 @@ def listen(group, token, conversation):
             if batch.get("failed") == 1:
                 server["ts"] = batch["ts"]
                 continue
-            for event in batch["updates"]:
+            for event in batch.get("updates", []):
                 if event.get("type") != "message_new":
                     continue
-                msg = event["object"]["message"]
-                peer = msg["peer_id"]
-                if peer != msg["from_id"] or peer <= 0 or msg.get("out"):
+                msg = event.get("object", {}).get("message", {})
+                peer = msg.get("peer_id")
+                event_id = msg.get("conversation_message_id")
+                if (not isinstance(peer, int) or peer <= 0 or peer != msg.get("from_id")
+                        or msg.get("out") or not isinstance(event_id, int)):
                     continue
-                key = (peer, msg["conversation_message_id"])
+                text = msg.get("text") or ""
+                if not isinstance(text, str) or not text.strip():
+                    continue
+                key = (peer, event_id)
                 if key in recent:
                     continue
                 try:
-                    reply = conversation.reply(peer, msg.get("text", ""))
+                    reply = conversation.reply(peer, text)
                 except sqlite3.Error:
                     reply = "База профилей временно недоступна. Попробуйте позже."
                 recent.append(key)
@@ -149,9 +190,28 @@ def listen(group, token, conversation):
                 except (VkError, OSError, HTTPException, ValueError):
                     print("Сообщение не удалось подтвердить. Проверьте доступ сообщества к диалогу.", flush=True)
             server["ts"] = batch["ts"]
+            if schedule:
+                try:
+                    schedule.check()
+                except sqlite3.Error:
+                    print("Рассылка: база временно недоступна.", flush=True)
+        except VkError as error:
+            if error.code not in (6, 9, 10):
+                raise
+            print("ВК временно не принимает запросы. Повтор через пять секунд.", flush=True)
+            time.sleep(5)
         except (OSError, HTTPException, ValueError):
             print("Связь с ВК прервана. Повтор через пять секунд.", flush=True)
             time.sleep(5)
+
+
+def send_scheduled(token, peer, key, text):
+    try:
+        send(token, peer, key, text)
+    except VkError as error:
+        if error.code in (6, 9, 10):
+            raise OSError("Временная ошибка VK API.") from error
+        raise DeliveryRejected() from error
 
 
 def main():
@@ -163,7 +223,11 @@ def main():
     try:
         with closing(database.open_database()) as db:
             collector = CollectionAgent(Path(__file__).with_name("sources.json"), online=True)
-            listen(group, token, Conversation(db, CoordinatorAgent(collector)))
+            coordinator = CoordinatorAgent(collector)
+            schedule = DailySchedule(db, coordinator,
+                                     lambda peer, key, text: send_scheduled(token, peer, key, text))
+            print("NewsAgent запущен. Бот ждёт сообщения и проверяет расписание.", flush=True)
+            listen(group, token, Conversation(db, coordinator), schedule)
     except VkError as error:
         print(error, "Проверьте ключ и настройки Bots Long Poll.")
         return 1

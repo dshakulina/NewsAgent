@@ -45,6 +45,19 @@ def open_database(path: Path = DB_PATH) -> sqlite3.Connection:
                 text TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS digests_by_user ON digests(user_id, created_at, id);
+            CREATE TABLE IF NOT EXISTS vk_subscriptions (
+                user_id INTEGER PRIMARY KEY REFERENCES users(id),
+                peer TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS scheduled_deliveries (
+                user_id INTEGER NOT NULL REFERENCES users(id),
+                day TEXT NOT NULL,
+                peer INTEGER NOT NULL,
+                digest_id INTEGER NOT NULL REFERENCES digests(id),
+                status TEXT NOT NULL CHECK(status IN ('pending','sent','failed')),
+                next_attempt TEXT NOT NULL,
+                PRIMARY KEY(user_id, day)
+            );
             CREATE TABLE IF NOT EXISTS digest_articles (
                 digest_id INTEGER NOT NULL REFERENCES digests(id),
                 article_id INTEGER NOT NULL REFERENCES articles(id),
@@ -113,21 +126,26 @@ def default_user(db, keywords: list[str]) -> dict:
 
 def save_digest(db, user_id: int, text: str, articles: list[Article]) -> int:
     with db:
-        cursor = db.execute("INSERT INTO digests(user_id, created_at, text) VALUES (?, ?, ?)",
-                            (user_id, datetime.now(timezone.utc).isoformat(), text))
-        digest_id = cursor.lastrowid
-        for position, article in enumerate(articles, 1):
-            url_key = comparison_url(article.url)
-            db.execute("""
-                INSERT INTO articles(title, description, url, normalized_url, source, published_at)
-                VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(normalized_url) DO NOTHING
-            """, (article.title, article.text, article.url, url_key, article.source,
-                  article.published.astimezone(timezone.utc).isoformat()))
-            db.execute("""
-                INSERT INTO digest_articles(digest_id, article_id, position)
-                SELECT ?, id, ? FROM articles WHERE normalized_url = ?
-                ON CONFLICT(digest_id, article_id) DO NOTHING
-            """, (digest_id, position, url_key))
+        return insert_digest(db, user_id, text, articles)
+
+
+def insert_digest(db, user_id: int, text: str, articles: list[Article]) -> int:
+    """Записывает выпуск внутри транзакции вызывающего кода."""
+    cursor = db.execute("INSERT INTO digests(user_id, created_at, text) VALUES (?, ?, ?)",
+                        (user_id, datetime.now(timezone.utc).isoformat(), text))
+    digest_id = cursor.lastrowid
+    for position, article in enumerate(articles, 1):
+        url_key = comparison_url(article.url)
+        db.execute("""
+            INSERT INTO articles(title, description, url, normalized_url, source, published_at)
+            VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(normalized_url) DO NOTHING
+        """, (article.title, article.text, article.url, url_key, article.source,
+              article.published.astimezone(timezone.utc).isoformat()))
+        db.execute("""
+            INSERT INTO digest_articles(digest_id, article_id, position)
+            SELECT ?, id, ? FROM articles WHERE normalized_url = ?
+            ON CONFLICT(digest_id, article_id) DO NOTHING
+        """, (digest_id, position, url_key))
     return digest_id
 
 

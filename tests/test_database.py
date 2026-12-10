@@ -36,7 +36,8 @@ class DatabaseTests(unittest.TestCase):
     def test_schema_and_foreign_keys(self):
         self.assertTrue(self.path.exists())
         tables = self.db.execute("SELECT name FROM sqlite_master WHERE type='table'")
-        self.assertEqual({row[0] for row in tables}, {"users", "articles", "digests", "digest_articles"})
+        self.assertEqual({row[0] for row in tables}, {"users", "articles", "digests", "digest_articles",
+                                                     "vk_subscriptions", "scheduled_deliveries"})
         with self.assertRaises(sqlite3.IntegrityError):
             database.save_digest(self.db, 999, "Выпуск", [])
 

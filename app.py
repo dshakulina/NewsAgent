@@ -91,7 +91,7 @@ def settings_page(db, user):
         channel = right.selectbox("Канал доставки", list(CHANNELS), format_func=CHANNELS.get,
                                   index=list(CHANNELS).index(current.get("channel", "console")))
         recipient = st.text_input("Идентификатор получателя", current.get("recipient", ""))
-        st.caption("Время и получатель сохраняются для будущей рассылки. В личном диалоге ВК бот отвечает по запросу.")
+        st.caption("Время указывается по Москве. Чтобы включить или отключить рассылку, откройте личный диалог NewsAgent в ВК.")
         saved = st.form_submit_button("Сохранить профиль", type="primary")
     if saved:
         try:
