@@ -3,11 +3,12 @@
 import json
 import os
 from datetime import datetime, timedelta, timezone
+from html.parser import HTMLParser
 from http.client import HTTPException
 from io import BytesIO
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 import feedparser
 
@@ -19,6 +20,102 @@ def download(url: str, headers: dict | None = None) -> bytes:
     request = Request(url, headers={"User-Agent": "NewsAgent/2.0", **(headers or {})})
     with urlopen(request, timeout=12) as response:
         return response.read()
+
+
+ARTICLE_CONTAINERS = {
+    "habr.com": "article-formatted-body",
+    "nplus1.ru": "n1_material",
+    "lenta.ru": "topic-body__content",
+}
+
+
+def article_host(url: str) -> str:
+    address = urlsplit(url)
+    host = (address.hostname or "").removeprefix("www.")
+    if (address.scheme == "https" and host in ARTICLE_CONTAINERS and
+            address.port in (None, 443) and address.username is None):
+        return host
+    return ""
+
+
+class PublisherRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not article_host(newurl) or article_host(newurl) != article_host(req.full_url):
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+class ArticleParagraphs(HTMLParser):
+    def __init__(self, container_class):
+        super().__init__()
+        self.container_class = container_class
+        self.container = None
+        self.depth = 0
+        self.closed = False
+        self.current = None
+        self.block_tag = None
+        self.paragraphs = []
+
+    def handle_starttag(self, tag, attrs):
+        if self.closed:
+            return
+        if not self.depth:
+            classes = (dict(attrs).get("class") or "").split()
+            if tag in ("article", "div", "section") and self.container_class in classes:
+                self.container = tag
+                self.depth = 1
+            return
+        if tag == self.container:
+            self.depth += 1
+        if tag in ("p", "h2", "h3"):
+            self.finish_paragraph()
+            self.current = []
+            self.block_tag = tag
+        if tag == "br" and self.current is not None:
+            self.current.append(" ")
+
+    def handle_data(self, data):
+        if self.current is not None:
+            self.current.append(data)
+
+    def handle_endtag(self, tag):
+        if self.depth and tag == self.container:
+            self.depth -= 1
+            if not self.depth:
+                self.finish_paragraph()
+                self.closed = True
+        if tag == self.block_tag:
+            self.finish_paragraph()
+
+    def finish_paragraph(self):
+        if self.current is not None:
+            text = " ".join("".join(self.current).split())
+            if text:
+                prefix = "# " if self.block_tag in ("h2", "h3") else ""
+                self.paragraphs.append(prefix + text)
+            self.current = None
+            self.block_tag = None
+
+
+def read_article_text(url: str) -> str:
+    """Читает абзацы открытой статьи на поддерживаемом сайте."""
+    try:
+        host = article_host(url)
+        if not host:
+            return ""
+        request = Request(url, headers={"User-Agent": "NewsAgent/2.0"})
+        with build_opener(PublisherRedirect()).open(request, timeout=4) as response:
+            if response.headers.get_content_type() != "text/html":
+                return ""
+            encoding = response.headers.get_content_charset() or "utf-8"
+            html = response.read(2_000_000).decode(encoding, errors="replace")
+        parser = ArticleParagraphs(ARTICLE_CONTAINERS[host])
+        parser.feed(html)
+        parser.close()
+        parser.finish_paragraph()
+        return "\n".join(parser.paragraphs)
+    except (OSError, HTTPException, ValueError, LookupError):
+        return ""
 
 
 def make_article(title, description, source, link, published) -> Article:

@@ -85,8 +85,32 @@ class FilterAgent:
         return selected, len(ranked)
 
 
+RESULT_WORDS = re.compile(
+    r"\b(?:выяснил[аи]?|установил[аи]?|показал[аои]?|обнаружил[аи]?|"
+    r"запустил[аи]?|представил[аи]?|выпустил[аи]?|сообщил[аи]?|"
+    r"решил[аи]?|подтвердил[аи]?|разработал[аи]?|смогл[аи]|"
+    r"оказал(?:ось|ись)|снизил(?:ся|ась|ось|ись)?|увеличил(?:ся|ась|ось|ись)?|"
+    r"разложил[аи]?|выполнил[аи]?|результат[аеуыов]*|удалось)\b", re.I
+)
+TEASER = re.compile(
+    r"^(?:в этой статье|в этом материале|давайте разбер[её]мся|под катом|читать далее|"
+    r"привет\b|всем привет|меня зовут|для меня|в следующей част[ии]|"
+    r"отдельно остановимся|перейти к разбору|на первый взгляд|нам показалось|"
+    r"предыдущая стать[яи]|читайте также|многие из тех|в спорах|жд[её]м ваши|"
+    r"вот я и хотел|дальше были|дальше будут|я покопался)",
+    re.I,
+)
+
+
 class SummaryAgent:
+    def __init__(self, *, online: bool = False):
+        self.online = online
+
     def summarize(self, article: Article, keywords=()) -> DigestItem:
+        if self.online:
+            from sources import read_article_text
+
+            return DigestItem(article, self.main_point(article, keywords, read_article_text(article.url)))
         text = plain_text(article.text) or article.title
         sentences = re.split(r"(?<=[.!?…])\s+", text)
         terms = queries(keywords)
@@ -107,10 +131,74 @@ class SummaryAgent:
             excerpts.append(sentence)
         return DigestItem(article, " ".join(excerpts))
 
+    def main_point(self, article: Article, keywords, page_text: str) -> str:
+        # Ищем самостоятельные факты в анонсе и абзацах страницы.
+        web_paragraphs = page_text[:50_000].splitlines()
+        paragraphs = [plain_text(article.text), *web_paragraphs]
+        headline = title_key(plain_text(article.title))
+        title_words = {word for word in stems(article.title) if len(word) >= 4}
+        terms = queries(keywords)
+        seen = {headline}
+        candidates = []
+        result_section = False
+        for number, paragraph in enumerate(paragraphs):
+            if paragraph.startswith("# "):
+                result_section = bool(re.search(r"итог|вывод|заключение|результат", paragraph, re.I))
+                continue
+            for sentence in re.split(r"(?<=[.!?…])\s+", paragraph):
+                key = title_key(sentence)
+                if (not key or key in seen or sentence.rstrip("»\"").endswith("?")
+                        or TEASER.match(sentence) or "перейти к разбору" in sentence.casefold()):
+                    continue
+                seen.add(key)
+                tokens = stems(sentence)
+                if not tokens:
+                    continue
+                overlap = len(title_words.intersection(tokens))
+                score = (2 * min(overlap, 4) + 2 * min(matches(tokens, terms), 2)
+                         + 4 * bool(RESULT_WORDS.search(sentence))
+                         + 3 * bool(re.search(r"\d|\b(?:десять|двадцать|тридцать|сорок|пятьдесят|сто)\b",
+                                             sentence, re.I))
+                         + (3 if number < 5 else 0)
+                         + (5 if result_section else 0)
+                         + (3 if re.search(r"\bв итоге\b|\bполучилось\b|\bв ходе испытан", sentence, re.I) else 0)
+                         + (2 if 8 <= len(tokens) <= 35 else 0))
+                if len(tokens) < 4:
+                    score -= 4
+                if len(sentence) > 320:
+                    score -= 3
+                if re.search(r"отвечал на вопрос|ответил на вопрос|проблема лечится|"
+                             r"дальше будет|стало очевидно|та самая|тот самый|то самое", sentence, re.I):
+                    score -= 5
+                if re.match(r"^(?:это|он|она|они|такой|этот|такие|поэтому|с него|с неё)\b", sentence, re.I):
+                    score -= 3
+                candidates.append((score, sentence, {word for word in tokens if len(word) >= 4}))
+
+        if not candidates:
+            return "Краткий текст новости недоступен."
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        _, main, main_tokens = candidates[0]
+        if len(main) > 400:
+            return main[:399].rsplit(" ", 1)[0] + "…"
+
+        for score, detail, tokens in candidates[1:]:
+            # Второе предложение добавляем, только если оно дополняет первое.
+            shared = tokens & main_tokens
+            if (score >= 4 and len(main) + len(detail) < 460
+                    and len(shared) < min(len(tokens), len(main_tokens)) * 0.65
+                    and (len(shared) >= 2 or len(tokens & title_words) >= 2)):
+                return f"{main} {detail}"
+        return main
+
 
 class DigestAgent:
+    def __init__(self, *, for_vk: bool = False):
+        self.for_vk = for_vk
+
     def build(self, items: list[DigestItem], keywords: list[str], *,
               collected: int | None = None, matched: int = 0, duplicates: int = 0) -> str:
+        if self.for_vk:
+            return self.build_for_vk(items, keywords, matched)
         lines = ["NewsAgent — персональный дайджест", "Темы: " + ", ".join(keywords)]
         if collected is not None:
             lines.append(f"Собрано: {collected} | По теме: {matched} | Вне темы: {collected - matched}"
@@ -123,6 +211,19 @@ class DigestAgent:
                           f"{article.source} | {article.published:%d.%m.%Y}", article.url])
         return "\n".join(lines)
 
+    def build_for_vk(self, items: list[DigestItem], keywords: list[str], matched: int) -> str:
+        header = "📰 Ваш дайджест\nТемы: " + ", ".join(keywords)
+        if not items:
+            return (header + "\n\nПо вашим темам свежих новостей пока нет. "
+                    "Добавьте похожие темы через кнопку «Изменить темы».")
+
+        blocks = [header + f"\nВ выпуске: {len(items)} · Совпадений по темам: {matched}"]
+        for number, item in enumerate(items, start=1):
+            article = item.article
+            blocks.append(f"{number}. {article.title}\nГлавное: {item.summary}\n"
+                          f"{article.source} · {article.published:%d.%m.%Y}\n{article.url}")
+        return "\n\n".join(blocks)
+
 
 class DeliveryAgent:
     def __init__(self, output: TextIO):
@@ -133,12 +234,13 @@ class DeliveryAgent:
 
 
 class CoordinatorAgent:
-    def __init__(self, collector: CollectionAgent, delivery: DeliveryAgent | None = None):
+    def __init__(self, collector: CollectionAgent, delivery: DeliveryAgent | None = None,
+                 *, builder: DigestAgent | None = None):
         self.collector = collector
         self.delivery = delivery or DeliveryAgent(sys.stdout)
         self.filter = FilterAgent()
-        self.summarizer = SummaryAgent()
-        self.builder = DigestAgent()
+        self.summarizer = SummaryAgent(online=getattr(collector, "online", False) is True)
+        self.builder = builder or DigestAgent()
 
     def prepare(self, keywords: list[str], limit: int = 10) -> DigestResult:
         if limit <= 0:

@@ -13,7 +13,7 @@ from urllib.parse import urlencode
 from urllib.request import urlopen
 
 import database
-from agents import CollectionAgent, CollectionError, CoordinatorAgent
+from agents import CollectionAgent, CollectionError, CoordinatorAgent, DigestAgent
 from text_processing import queries
 from schedule import DailySchedule, DeliveryRejected, set_delivery_time
 
@@ -23,16 +23,22 @@ EDIT = "Изменить темы"
 TIME = "Рассылка"
 OFF = "Отключить рассылку"
 HELP = "Помощь"
-TIME_PROMPT = "Введите время по Москве в формате ЧЧ:ММ, например 09:00."
+TIME_PROMPT = "Напишите время по Москве в формате ЧЧ:ММ, например 18:00."
+TOPICS_PROMPT = "Напишите интересующие темы через запятую. Например: космос, наука, технологии."
 HELP_TEXT = (
-    "NewsAgent собирает дайджест по вашим темам. Выберите «Изменить темы» или "
-    "«Получить дайджест». Кнопка «Рассылка» задаёт ежедневное время по Москве. "
-    "Чтобы отказаться, напишите «Отключить рассылку». Рассылка работает, пока бот запущен."
+    "NewsAgent · Как пользоваться\n\n"
+    "Получить дайджест — свежие новости по вашим темам.\n"
+    "Изменить темы — новый список интересов через запятую.\n"
+    "Рассылка — ежедневный выпуск в выбранное время по Москве.\n\n"
+    "Рассылка работает, пока бот запущен. Для отмены напишите «Отключить рассылку»."
 )
-PROMPT = "Здравствуйте! Это NewsAgent. Какие темы вам интересны? Напишите их через запятую, например: космос, робототехника."
+PROMPT = (
+    "👋 Привет! Я NewsAgent. Собираю новости по вашим интересам и присылаю короткую подборку со ссылками.\n\n"
+    + TOPICS_PROMPT
+)
 KEYBOARD = json.dumps({"one_time": False, "buttons": [
-    [{"action": {"type": "text", "label": label}, "color": color}]
-    for label, color in [(GET, "primary"), (EDIT, "secondary"), (TIME, "secondary"), (HELP, "secondary")]
+    [{"action": {"type": "text", "label": label}, "color": color} for label, color in row]
+    for row in [[(GET, "primary")], [(EDIT, "secondary"), (TIME, "secondary")], [(HELP, "secondary")]]
 ]}, ensure_ascii=False)
 
 
@@ -53,11 +59,12 @@ def api(method, token, **params):
 
 def parts(text, limit=3500):
     while len(text) > limit:
-        end = text.rfind("\n", 0, limit)
-        if end < 1:
-            end = limit
+        block_end = text.rfind("\n\n", 0, limit)
+        if block_end >= limit // 2:
+            end = block_end + 2
         else:
-            end += 1
+            line_end = text.rfind("\n", 0, limit)
+            end = line_end + 1 if line_end > 0 else limit
         yield text[:end]
         text = text[end:]
     if text:
@@ -110,10 +117,18 @@ class Conversation:
                 return PROMPT
             self.waiting.discard(peer)
             self.waiting_time.add(peer)
-            return TIME_PROMPT
+            active = self.db.execute(
+                "SELECT 1 FROM vk_subscriptions WHERE user_id = ? AND peer = ?",
+                (user["id"], str(peer)),
+            ).fetchone()
+            status = f"Ежедневно в {user['delivery_time']} по Москве." if active else "Рассылка выключена."
+            return f"Рассылка · Настройки\n{status}\n\n{TIME_PROMPT}"
         if command in ("начать", "start", "/start", EDIT.casefold()):
             self.waiting_time.discard(peer)
             self.waiting.add(peer)
+            if command == EDIT.casefold() and user:
+                saved_topics = ", ".join(user["keywords"])
+                return f"Ваши темы: {saved_topics}\n\n{TOPICS_PROMPT}"
             return PROMPT
         if command == GET.casefold():
             if not user:
@@ -131,7 +146,8 @@ class Conversation:
             except ValueError:
                 return TIME_PROMPT
             self.waiting_time.discard(peer)
-            return f"Ежедневная рассылка включена. Время по Москве — {command}."
+            return (f"Ежедневная рассылка включена: ежедневно в {command} по Москве.\n"
+                    "Чтобы отменить её, напишите «Отключить рассылку».")
         if peer in self.waiting:
             topics = [word.strip() for word in text.split(",") if word.strip()]
             if not topics or len(text) > 500 or not all(queries([word]) for word in topics):
@@ -145,7 +161,8 @@ class Conversation:
                     name += " (бот)"
                 database.save_user(self.db, name, topics, channel="vk", recipient=str(peer), create_only=True)
             self.waiting.discard(peer)
-            return "Темы сохранены: " + ", ".join(topics) + ". Нажмите «Получить дайджест»."
+            return ("Темы сохранены\n" + ", ".join(topics)
+                    + "\n\nНажмите «Получить дайджест», чтобы посмотреть подборку.")
         return "Напишите «Начать» или «Помощь», либо выберите команду на клавиатуре."
 
 
@@ -223,7 +240,7 @@ def main():
     try:
         with closing(database.open_database()) as db:
             collector = CollectionAgent(Path(__file__).with_name("sources.json"), online=True)
-            coordinator = CoordinatorAgent(collector)
+            coordinator = CoordinatorAgent(collector, builder=DigestAgent(for_vk=True))
             schedule = DailySchedule(db, coordinator,
                                      lambda peer, key, text: send_scheduled(token, peer, key, text))
             print("NewsAgent запущен. Бот ждёт сообщения и проверяет расписание.", flush=True)
