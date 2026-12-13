@@ -181,14 +181,22 @@ class SummaryAgent:
         if len(main) > 400:
             return main[:399].rsplit(" ", 1)[0] + "…"
 
+        summary = [main]
+        used_tokens = [main_tokens]
+        length = len(main)
         for score, detail, tokens in candidates[1:]:
-            # Второе предложение добавляем, только если оно дополняет первое.
+            # Добавляем детали по теме, если они не повторяют уже выбранные факты.
             shared = tokens & main_tokens
-            if (score >= 4 and len(main) + len(detail) < 460
-                    and len(shared) < min(len(tokens), len(main_tokens)) * 0.65
+            repeats = any(len(tokens & used) >= min(len(tokens), len(used)) * 0.65
+                          for used in used_tokens)
+            if (score >= 4 and length + 1 + len(detail) <= 600 and not repeats
                     and (len(shared) >= 2 or len(tokens & title_words) >= 2)):
-                return f"{main} {detail}"
-        return main
+                summary.append(detail)
+                used_tokens.append(tokens)
+                length += 1 + len(detail)
+                if len(summary) == 3:
+                    break
+        return " ".join(summary)
 
 
 class DigestAgent:

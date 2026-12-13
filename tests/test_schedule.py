@@ -53,6 +53,16 @@ class ScheduleTests(unittest.TestCase):
             self.assertEqual(self.send.call_count, 2)
             self.assertEqual(len(database.get_history(second, self.user["id"])), 2)
 
+    def test_schedule_accepts_hour_without_leading_zero(self):
+        self.chat.reply(123, TIME)
+        self.assertIn("ежедневно в 09:00", self.chat.reply(123, "9:00"))
+        self.assertEqual(database.get_user(self.db, "ВК 123")["delivery_time"], "09:00")
+        schedule = DailySchedule(self.db, self.coordinator, self.send)
+        schedule.check(self.now - timedelta(minutes=1))
+        self.send.assert_not_called()
+        schedule.check(self.now)
+        self.send.assert_called_once()
+
     def test_retry_reuses_text_and_key(self):
         self.enable()
         self.send.side_effect = [OSError(), None]

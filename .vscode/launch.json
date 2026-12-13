@@ -31,7 +31,8 @@
     {
       "type": "debugpy",
       "request": "launch",
-      "console": "integratedTerminal",
+      "console": "internalConsole",
+      "internalConsoleOptions": "openOnSessionStart",
       "cwd": "${workspaceFolder}",
       "name": "ВКонтакте — бот и рассылка",
       "program": "${workspaceFolder}/vk_bot.py",

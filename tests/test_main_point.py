@@ -23,6 +23,15 @@ class MainPointTests(unittest.TestCase):
             result = SummaryAgent(online=True).summarize(row, ["роботы"])
             self.assertEqual(result.summary, fact)
 
+        details = ["В новом эксперименте роботы взвешивают заготовки перед сортировкой.",
+                   "Заготовки поступают к роботам с двух независимых конвейеров."]
+        page = "\n".join([fact, *details, "Дожди в регионе могут начаться во вторник."])
+        with patch("sources.read_article_text", return_value=page):
+            summary = SummaryAgent(online=True).summarize(row, ["роботы"]).summary
+        for sentence in [fact, *details]:
+            self.assertEqual(summary.count(sentence), 1)
+        self.assertNotIn("Дожди", summary)
+
     def test_use_rss_if_open_page_unavailable(self):
         description = "Команда запустила спутник для наблюдений за пожарами."
         row = article("Запуск спутника", description)

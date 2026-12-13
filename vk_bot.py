@@ -23,7 +23,7 @@ EDIT = "Изменить темы"
 TIME = "Рассылка"
 OFF = "Отключить рассылку"
 HELP = "Помощь"
-TIME_PROMPT = "Напишите время по Москве в формате ЧЧ:ММ, например 18:00."
+TIME_PROMPT = "Напишите время по Москве в формате Ч:ММ или ЧЧ:ММ. Например, 9:00 или 09:00."
 TOPICS_PROMPT = "Напишите интересующие темы через запятую. Например: космос, наука, технологии."
 HELP_TEXT = (
     "NewsAgent · Как пользоваться\n\n"
@@ -142,11 +142,11 @@ class Conversation:
             return result.text
         if peer in self.waiting_time and user:
             try:
-                set_delivery_time(self.db, user["id"], command)
+                delivery_time = set_delivery_time(self.db, user["id"], command)
             except ValueError:
                 return TIME_PROMPT
             self.waiting_time.discard(peer)
-            return (f"Ежедневная рассылка включена: ежедневно в {command} по Москве.\n"
+            return (f"Ежедневная рассылка включена: ежедневно в {delivery_time} по Москве.\n"
                     "Чтобы отменить её, напишите «Отключить рассылку».")
         if peer in self.waiting:
             topics = [word.strip() for word in text.split(",") if word.strip()]

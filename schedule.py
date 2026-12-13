@@ -18,8 +18,9 @@ class DeliveryRejected(Exception):
 
 
 def set_delivery_time(db, user_id, value):
-    if not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", value):
-        raise ValueError("Введите время в формате ЧЧ:ММ.")
+    if not re.fullmatch(r"(?:[01]?[0-9]|2[0-3]):[0-5][0-9]", value):
+        raise ValueError("Введите время в формате Ч:ММ или ЧЧ:ММ.")
+    value = value.zfill(5)
     with db:
         db.execute("UPDATE users SET delivery_time = ? WHERE id = ?", (value, user_id))
         db.execute("""
@@ -27,6 +28,7 @@ def set_delivery_time(db, user_id, value):
             SELECT id, recipient FROM users WHERE id = ? AND channel = 'vk'
             ON CONFLICT(user_id) DO UPDATE SET peer = excluded.peer
         """, (user_id,))
+    return value
 
 
 class DailySchedule:

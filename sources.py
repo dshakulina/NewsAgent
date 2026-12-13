@@ -26,6 +26,8 @@ ARTICLE_CONTAINERS = {
     "habr.com": "article-formatted-body",
     "nplus1.ru": "n1_material",
     "lenta.ru": "topic-body__content",
+    "sport-express.ru": "se-material-page__content",
+    "kubnews.ru": "material__content_detail_text",
 }
 
 
